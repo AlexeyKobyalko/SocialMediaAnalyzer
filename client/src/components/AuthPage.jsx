@@ -20,7 +20,7 @@ function AuthPage({ onAuthSuccess, onBack }) {
             }
 
             const res = await login({ email, password });
-            localStorage.setItem('token', res.data.token);
+            sessionStorage.setItem('token', res.data.token);
             onAuthSuccess(res.data.user);
         } catch (err) {
             setError(err.response?.data?.error || 'Произошла ошибка при аутентификации');

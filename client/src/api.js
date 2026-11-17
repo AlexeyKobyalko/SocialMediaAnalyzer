@@ -5,12 +5,23 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-    const token = localStorage.getItem('token');
+    const token = sessionStorage.getItem('token');
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
 });
+
+api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        if (error.response?.status === 401 && error.config?.headers?.Authorization) {
+            sessionStorage.removeItem('token');
+            window.dispatchEvent(new Event('sma:unauthorized'));
+        }
+        return Promise.reject(error);
+    }
+);
 
 export const fetchPosts = (search) => {
     const params = {};
@@ -36,5 +47,7 @@ export const deleteComment = (postId, commentId) =>
 export const login = (credentials) => api.post('/auth/login', credentials);
 export const register = (userData) => api.post('/auth/register', userData);
 export const getProfile = () => api.get('/auth/profile');
+export const fetchActivityLogs = (limit = 50) =>
+    api.get('/activity', { params: { limit } });
 
 export default api;

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { PLATFORMS, SENTIMENTS } from '../data/initialPosts';
 
 const EMPTY_FORM = {
@@ -23,10 +23,31 @@ function parseTags(rawTags) {
     return result;
 }
 
-function PostForm({ editingPost, onSubmit, onCancel }) {
+function PostForm({ editingPost, onSubmit, onCancel, onEditingTextTyping }) {
     const [form, setForm] = useState(EMPTY_FORM);
+    const typingTimerRef = useRef(null);
+    const isTypingRef = useRef(false);
+    const onEditingTextTypingRef = useRef(onEditingTextTyping);
 
     useEffect(() => {
+        onEditingTextTypingRef.current = onEditingTextTyping;
+    }, [onEditingTextTyping]);
+
+    const stopTypingSignal = useCallback(() => {
+        if (typingTimerRef.current) {
+            clearTimeout(typingTimerRef.current);
+            typingTimerRef.current = null;
+        }
+        if (isTypingRef.current) {
+            isTypingRef.current = false;
+            if (onEditingTextTypingRef.current) {
+                onEditingTextTypingRef.current(false);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        stopTypingSignal();
         if (editingPost) {
             setForm({
                 text: editingPost.text,
@@ -39,7 +60,30 @@ function PostForm({ editingPost, onSubmit, onCancel }) {
         } else {
             setForm(EMPTY_FORM);
         }
-    }, [editingPost]);
+    }, [editingPost, stopTypingSignal]);
+
+    useEffect(() => {
+        return () => {
+            if (typingTimerRef.current) {
+                clearTimeout(typingTimerRef.current);
+            }
+        };
+    }, []);
+
+    const triggerEditTyping = () => {
+        if (!editingPost || !onEditingTextTyping) return;
+        if (!isTypingRef.current) {
+            isTypingRef.current = true;
+            onEditingTextTyping(true);
+        }
+        if (typingTimerRef.current) {
+            clearTimeout(typingTimerRef.current);
+        }
+        typingTimerRef.current = setTimeout(() => {
+            isTypingRef.current = false;
+            onEditingTextTyping(false);
+        }, 1500);
+    };
 
     const handleChange = (event) => {
         const { name, value, type } = event.target;
@@ -47,6 +91,9 @@ function PostForm({ editingPost, onSubmit, onCancel }) {
             ...prev,
             [name]: type === 'number' ? Number(value) || 0 : value,
         }));
+        if (name === 'text' && editingPost) {
+            triggerEditTyping();
+        }
     };
 
     const handleSubmit = (event) => {
@@ -54,6 +101,7 @@ function PostForm({ editingPost, onSubmit, onCancel }) {
         const text = form.text.trim();
         if (!text) return;
 
+        stopTypingSignal();
         onSubmit({
             text,
             platform: form.platform,
@@ -155,7 +203,14 @@ function PostForm({ editingPost, onSubmit, onCancel }) {
                     {editingPost ? 'Сохранить изменения' : 'Опубликовать'}
                 </button>
                 {editingPost && (
-                    <button type="button" className="btn btn-ghost" onClick={onCancel}>
+                    <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                            stopTypingSignal();
+                            onCancel();
+                        }}
+                    >
                         Отмена
                     </button>
                 )}

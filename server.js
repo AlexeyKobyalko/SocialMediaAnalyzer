@@ -1,13 +1,19 @@
 require('dotenv').config();
+const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
 const postsRoutes = require('./routes/postsRoutes');
 const authRoutes = require('./routes/authRoutes');
+const activityRoutes = require('./routes/activityRoutes');
 const { sequelize } = require('./models');
+const { initSocket } = require('./socket/socketManager');
 
 const app = express();
+const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
+
+initSocket(server);
 
 app.use(cors());
 app.use(express.json());
@@ -19,6 +25,7 @@ app.use((req, res, next) => {
 
 app.use('/auth', authRoutes);
 app.use('/posts', postsRoutes);
+app.use('/activity', activityRoutes);
 
 app.use((req, res) => {
     res.status(404).json({ error: "Запрашиваемый маршрут не существует" });
@@ -29,7 +36,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: "Внутренняя ошибка сервера" });
 });
 
-app.listen(PORT, async () => {
+server.listen(PORT, async () => {
     console.log(`===========================================`);
     console.log(`Сервер запущен на http://localhost:${PORT}`);
 

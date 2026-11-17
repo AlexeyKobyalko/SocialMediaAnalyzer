@@ -1,6 +1,34 @@
 const Post = require('../models/PostMongo');
+const ActivityLog = require('../models/ActivityLog');
+const {
+    releasePostLocks,
+    releaseCommentLock,
+    emitPostChanged
+} = require('../socket/socketManager');
 
 const VALID_SENTIMENTS = ['positive', 'neutral', 'negative'];
+
+function truncatePreview(text, maxLength = 80) {
+    if (typeof text !== 'string') return '';
+    const trimmed = text.trim();
+    return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength)}...` : trimmed;
+}
+
+async function recordActivity({ action, entityType, postId, commentId = null, req, summary, preview = '' }) {
+    const actorId = req.user?.id || 0;
+    const actorEmail = req.user?.email || 'admin';
+    const created = await ActivityLog.create({
+        action,
+        entityType,
+        postId: String(postId),
+        commentId: commentId ? String(commentId) : null,
+        actorId,
+        actorEmail,
+        summary,
+        preview: truncatePreview(preview)
+    });
+    return created.toJSON();
+}
 
 function normalizeSentiment(value, fallback = 'neutral') {
     if (typeof value !== 'string') return fallback;
@@ -107,6 +135,23 @@ exports.createPost = async (req, res, next) => {
             tags: normalizeTags(tags)
         });
 
+        const serializedPost = newPost.toJSON();
+        const actorEmail = req.user?.email || 'admin';
+        const log = await recordActivity({
+            action: 'post_create',
+            entityType: 'post',
+            postId: serializedPost.id,
+            req,
+            summary: `Админ ${actorEmail} добавил пост #${serializedPost.id}`,
+            preview: serializedPost.text
+        });
+        emitPostChanged({
+            action: 'create',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
+
         res.status(201).json(newPost);
     } catch (error) {
         handleMongooseError(error, res, next);
@@ -140,6 +185,24 @@ exports.updatePost = async (req, res, next) => {
             return res.status(404).json({ error: `Пост с ID ${req.params.id} не найден` });
         }
 
+        const serializedPost = updatedPost.toJSON();
+        const actorEmail = req.user?.email || 'admin';
+        releasePostLocks(serializedPost.id, false);
+        const log = await recordActivity({
+            action: 'post_update',
+            entityType: 'post',
+            postId: serializedPost.id,
+            req,
+            summary: `Админ ${actorEmail} отредактировал пост #${serializedPost.id}`,
+            preview: serializedPost.text
+        });
+        emitPostChanged({
+            action: 'update',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
+
         res.status(200).json(updatedPost);
     } catch (error) {
         handleMongooseError(error, res, next);
@@ -168,6 +231,24 @@ exports.patchPost = async (req, res, next) => {
             return res.status(404).json({ error: `Пост с ID ${req.params.id} не найден` });
         }
 
+        const serializedPost = updatedPost.toJSON();
+        const actorEmail = req.user?.email || 'admin';
+        releasePostLocks(serializedPost.id, false);
+        const log = await recordActivity({
+            action: 'post_update',
+            entityType: 'post',
+            postId: serializedPost.id,
+            req,
+            summary: `Админ ${actorEmail} обновил пост #${serializedPost.id}`,
+            preview: serializedPost.text
+        });
+        emitPostChanged({
+            action: 'update',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
+
         res.status(200).json(updatedPost);
     } catch (error) {
         handleMongooseError(error, res, next);
@@ -181,6 +262,23 @@ exports.deletePost = async (req, res, next) => {
         if (!deletedPost) {
             return res.status(404).json({ error: `Пост с ID ${req.params.id} не найден` });
         }
+
+        const serializedPost = deletedPost.toJSON();
+        const actorEmail = req.user?.email || 'admin';
+        releasePostLocks(serializedPost.id, true);
+        const log = await recordActivity({
+            action: 'post_delete',
+            entityType: 'post',
+            postId: serializedPost.id,
+            req,
+            summary: `Админ ${actorEmail} удалил пост #${serializedPost.id}`,
+            preview: serializedPost.text
+        });
+        emitPostChanged({
+            action: 'delete',
+            postId: serializedPost.id,
+            log
+        });
 
         res.status(200).json({
             message: `Пост с ID ${req.params.id} успешно удален`,
@@ -215,6 +313,25 @@ exports.addComment = async (req, res, next) => {
         if (!updatedPost) {
             return res.status(404).json({ error: `Пост с ID ${req.params.id} не найден` });
         }
+
+        const serializedPost = updatedPost.toJSON();
+        const addedComment = serializedPost.comments[serializedPost.comments.length - 1];
+        const actorEmail = req.user?.email || 'admin';
+        const log = await recordActivity({
+            action: 'comment_create',
+            entityType: 'comment',
+            postId: serializedPost.id,
+            commentId: addedComment?._id ? String(addedComment._id) : null,
+            req,
+            summary: `Админ ${actorEmail} добавил комментарий к посту #${serializedPost.id}`,
+            preview: newComment.text
+        });
+        emitPostChanged({
+            action: 'update',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
 
         res.status(201).json({
             message: 'Комментарий успешно добавлен во вложенную структуру',
@@ -256,6 +373,25 @@ exports.updateComment = async (req, res, next) => {
             return res.status(404).json({ error: 'Пост или комментарий не найден' });
         }
 
+        const serializedPost = updatedPost.toJSON();
+        const actorEmail = req.user?.email || 'admin';
+        releaseCommentLock(serializedPost.id, req.params.commentId);
+        const log = await recordActivity({
+            action: 'comment_update',
+            entityType: 'comment',
+            postId: serializedPost.id,
+            commentId: req.params.commentId,
+            req,
+            summary: `Админ ${actorEmail} отредактировал комментарий #${req.params.commentId} к посту #${serializedPost.id}`,
+            preview: text.trim()
+        });
+        emitPostChanged({
+            action: 'update',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
+
         res.status(200).json({
             message: 'Комментарий во вложенном массиве обновлен',
             post: updatedPost
@@ -291,6 +427,27 @@ exports.updateCommentLikes = async (req, res, next) => {
             return res.status(404).json({ error: 'Пост или комментарий не найден' });
         }
 
+        const serializedPost = updatedPost.toJSON();
+        const targetComment = serializedPost.comments.find(
+            (c) => String(c._id) === String(req.params.commentId)
+        );
+        const actorEmail = req.user?.email || 'admin';
+        const log = await recordActivity({
+            action: 'comment_likes',
+            entityType: 'comment',
+            postId: serializedPost.id,
+            commentId: req.params.commentId,
+            req,
+            summary: `Админ ${actorEmail} обновил лайки комментария #${req.params.commentId} в посте #${serializedPost.id}`,
+            preview: targetComment?.text || ''
+        });
+        emitPostChanged({
+            action: 'update',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
+
         res.status(200).json({
             message: 'Количество лайков комментария обновлено',
             post: updatedPost
@@ -311,6 +468,25 @@ exports.deleteComment = async (req, res, next) => {
         if (!updatedPost) {
             return res.status(404).json({ error: 'Пост или комментарий не найден' });
         }
+
+        const serializedPost = updatedPost.toJSON();
+        const actorEmail = req.user?.email || 'admin';
+        releaseCommentLock(serializedPost.id, req.params.commentId);
+        const log = await recordActivity({
+            action: 'comment_delete',
+            entityType: 'comment',
+            postId: serializedPost.id,
+            commentId: req.params.commentId,
+            req,
+            summary: `Админ ${actorEmail} удалил комментарий #${req.params.commentId} в посте #${serializedPost.id}`,
+            preview: serializedPost.text
+        });
+        emitPostChanged({
+            action: 'update',
+            post: serializedPost,
+            postId: serializedPost.id,
+            log
+        });
 
         res.status(200).json({
             message: 'Комментарий удален из вложенного массива',

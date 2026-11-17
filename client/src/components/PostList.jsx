@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     fetchPosts,
     createPost,
@@ -21,7 +21,11 @@ const EMPTY_COMMENT_DRAFT = {
     likes: 0,
 };
 
-function PostList({ currentUser }) {
+function PostList({
+    currentUser,
+    socket,
+    editState = { posts: {}, comments: {} },
+}) {
     const [posts, setPosts] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -41,14 +45,17 @@ function PostList({ currentUser }) {
         sortBy: 'id',
     });
 
+    const commentTypingTimerRef = useRef(null);
+    const commentIsTypingRef = useRef(false);
+
     const isAdmin = currentUser?.role === 'admin';
 
-    const showNotification = (message, isError = false) => {
+    const showNotification = useCallback((message, isError = false) => {
         setActionNotice({ message, isError });
         setTimeout(() => {
             setActionNotice(null);
         }, 4000);
-    };
+    }, []);
 
     useEffect(() => {
         const handler = setTimeout(() => {
@@ -78,6 +85,69 @@ function PostList({ currentUser }) {
     useEffect(() => {
         document.title = `SMA Dashboard (${posts.length})`;
     }, [posts.length]);
+
+    useEffect(() => {
+        if (!socket) return;
+
+        const handlePostsChanged = (payload) => {
+            if (!payload) return;
+            const { action, post, postId } = payload;
+
+            if (action === 'create' && post) {
+                setPosts((prev) => {
+                    if (prev.some((item) => item.id === post.id)) {
+                        return prev.map((item) => (item.id === post.id ? post : item));
+                    }
+                    return [post, ...prev];
+                });
+                return;
+            }
+
+            if (action === 'update' && post) {
+                setPosts((prev) =>
+                    prev.map((item) => (item.id === post.id ? post : item))
+                );
+                return;
+            }
+
+            if (action === 'delete' && postId) {
+                setPosts((prev) => prev.filter((item) => item.id !== postId));
+                setEditingPost((prev) => (prev?.id === postId ? null : prev));
+                setEditingComment((prev) => (prev?.postId === postId ? null : prev));
+            }
+        };
+
+        const handleEditRejected = (payload) => {
+            if (!payload) return;
+            if (payload.entityType === 'post') {
+                setEditingPost((prev) => (prev?.id === payload.postId ? null : prev));
+            }
+            if (payload.entityType === 'comment') {
+                setEditingComment((prev) =>
+                    prev?.postId === payload.postId &&
+                    prev?.commentId === payload.commentId
+                        ? null
+                        : prev
+                );
+            }
+        };
+
+        socket.on('posts:changed', handlePostsChanged);
+        socket.on('edit:rejected', handleEditRejected);
+
+        return () => {
+            socket.off('posts:changed', handlePostsChanged);
+            socket.off('edit:rejected', handleEditRejected);
+        };
+    }, [socket]);
+
+    useEffect(() => {
+        return () => {
+            if (commentTypingTimerRef.current) {
+                clearTimeout(commentTypingTimerRef.current);
+            }
+        };
+    }, []);
 
     const stats = useMemo(() => {
         const bySentiment = { positive: 0, neutral: 0, negative: 0 };
@@ -126,6 +196,49 @@ function PostList({ currentUser }) {
         );
     };
 
+    const startEditingPost = (post) => {
+        const lock = editState?.posts?.[post.id];
+        if (lock && lock.adminId !== currentUser?.id) {
+            showNotification(`Пост сейчас редактируется админом ${lock.adminEmail}`, true);
+            return;
+        }
+        if (editingPost && editingPost.id !== post.id) {
+            socket?.emit('post:edit:stop', { postId: editingPost.id });
+        }
+        setEditingPost(post);
+        socket?.emit('post:edit:start', { postId: post.id });
+    };
+
+    const stopEditingPost = () => {
+        if (editingPost) {
+            socket?.emit('post:edit:stop', { postId: editingPost.id });
+        }
+        setEditingPost(null);
+    };
+
+    const handlePostTextTyping = useCallback((isTyping) => {
+        if (!editingPost) return;
+        socket?.emit('post:edit:typing', {
+            postId: editingPost.id,
+            isTyping,
+        });
+    }, [editingPost, socket]);
+
+    const stopCommentTyping = (target = editingComment) => {
+        if (commentTypingTimerRef.current) {
+            clearTimeout(commentTypingTimerRef.current);
+            commentTypingTimerRef.current = null;
+        }
+        if (commentIsTypingRef.current && target) {
+            commentIsTypingRef.current = false;
+            socket?.emit('comment:edit:typing', {
+                postId: target.postId,
+                commentId: target.commentId,
+                isTyping: false,
+            });
+        }
+    };
+
     const handleSubmit = async (formData) => {
         if (editingPost) {
             const previousPosts = [...posts];
@@ -136,6 +249,7 @@ function PostList({ currentUser }) {
                     post.id === targetId ? { ...post, ...formData } : post
                 )
             );
+            socket?.emit('post:edit:stop', { postId: targetId });
             setEditingPost(null);
 
             try {
@@ -165,9 +279,16 @@ function PostList({ currentUser }) {
 
         try {
             const response = await createPost(formData);
-            setPosts((prev) =>
-                prev.map((post) => (post.id === tempId ? response.data : post))
-            );
+            const created = response.data;
+            setPosts((prev) => {
+                const hasReal = prev.some((post) => post.id === created.id);
+                if (hasReal) {
+                    return prev
+                        .filter((post) => post.id !== tempId)
+                        .map((post) => (post.id === created.id ? created : post));
+                }
+                return prev.map((post) => (post.id === tempId ? created : post));
+            });
             showNotification('Пост успешно создан в MongoDB');
         } catch (err) {
             setPosts((prev) => prev.filter((post) => post.id !== tempId));
@@ -183,6 +304,7 @@ function PostList({ currentUser }) {
 
         setPosts((prev) => prev.filter((post) => post.id !== id));
         if (editingPost?.id === id) {
+            socket?.emit('post:edit:stop', { postId: id });
             setEditingPost(null);
         }
 
@@ -246,6 +368,22 @@ function PostList({ currentUser }) {
 
     const startEditComment = (postId, comment) => {
         const commentId = comment._id || comment.id;
+        const lock = editState?.comments?.[`${postId}:${commentId}`];
+        if (lock && lock.adminId !== currentUser?.id) {
+            showNotification(`Комментарий сейчас редактируется админом ${lock.adminEmail}`, true);
+            return;
+        }
+        if (
+            editingComment &&
+            (editingComment.postId !== postId || editingComment.commentId !== commentId)
+        ) {
+            stopCommentTyping(editingComment);
+            socket?.emit('comment:edit:stop', {
+                postId: editingComment.postId,
+                commentId: editingComment.commentId,
+            });
+        }
+
         setEditingComment({
             postId,
             commentId,
@@ -254,24 +392,72 @@ function PostList({ currentUser }) {
             sentiment: comment.sentiment || 'neutral',
             likes: Number(comment.likes) || 0,
         });
+        socket?.emit('comment:edit:start', { postId, commentId });
+    };
+
+    const cancelEditComment = () => {
+        if (editingComment) {
+            stopCommentTyping(editingComment);
+            socket?.emit('comment:edit:stop', {
+                postId: editingComment.postId,
+                commentId: editingComment.commentId,
+            });
+        }
+        setEditingComment(null);
+    };
+
+    const handleEditCommentTextChange = (value) => {
+        setEditingComment((prev) => (prev ? { ...prev, text: value } : null));
+        if (!editingComment || !socket) return;
+
+        const targetPostId = editingComment.postId;
+        const targetCommentId = editingComment.commentId;
+
+        if (!commentIsTypingRef.current) {
+            commentIsTypingRef.current = true;
+            socket.emit('comment:edit:typing', {
+                postId: targetPostId,
+                commentId: targetCommentId,
+                isTyping: true,
+            });
+        }
+
+        if (commentTypingTimerRef.current) {
+            clearTimeout(commentTypingTimerRef.current);
+        }
+        commentTypingTimerRef.current = setTimeout(() => {
+            commentIsTypingRef.current = false;
+            socket.emit('comment:edit:typing', {
+                postId: targetPostId,
+                commentId: targetCommentId,
+                isTyping: false,
+            });
+        }, 1500);
     };
 
     const handleSaveComment = async (event) => {
         event.preventDefault();
         if (!editingComment || !editingComment.text.trim()) return;
 
+        const target = editingComment;
+        stopCommentTyping(target);
+
         try {
             const response = await updateComment(
-                editingComment.postId,
-                editingComment.commentId,
+                target.postId,
+                target.commentId,
                 {
-                    author: editingComment.author.trim() || 'Аноним',
-                    text: editingComment.text.trim(),
-                    sentiment: editingComment.sentiment,
-                    likes: Math.max(0, Number(editingComment.likes) || 0),
+                    author: target.author.trim() || 'Аноним',
+                    text: target.text.trim(),
+                    sentiment: target.sentiment,
+                    likes: Math.max(0, Number(target.likes) || 0),
                 }
             );
             replacePostInState(response.data.post);
+            socket?.emit('comment:edit:stop', {
+                postId: target.postId,
+                commentId: target.commentId,
+            });
             setEditingComment(null);
             showNotification('Комментарий обновлен в MongoDB');
         } catch (err) {
@@ -300,6 +486,8 @@ function PostList({ currentUser }) {
             const response = await deleteComment(postId, commentId);
             replacePostInState(response.data.post);
             if (editingComment?.commentId === commentId) {
+                stopCommentTyping(editingComment);
+                socket?.emit('comment:edit:stop', { postId, commentId });
                 setEditingComment(null);
             }
             showNotification('Комментарий удален из вложенного массива');
@@ -365,7 +553,8 @@ function PostList({ currentUser }) {
                 <PostForm
                     editingPost={editingPost}
                     onSubmit={handleSubmit}
-                    onCancel={() => setEditingPost(null)}
+                    onCancel={stopEditingPost}
+                    onEditingTextTyping={handlePostTextTyping}
                 />
             )}
 
@@ -408,6 +597,10 @@ function PostList({ currentUser }) {
                         const comments = post.comments || [];
                         const isExpanded = Boolean(expandedPosts[post.id]);
                         const draft = getDraft(post.id);
+                        const postLock = currentUser ? editState?.posts?.[post.id] : null;
+                        const isPostLockedByOther = Boolean(
+                            postLock && currentUser?.id !== postLock.adminId
+                        );
 
                         return (
                             <article
@@ -427,6 +620,17 @@ function PostList({ currentUser }) {
                                         <span>💬 {comments.length}</span>
                                     </div>
                                 </div>
+
+                                {postLock && (
+                                    <div className="realtime-edit-banner">
+                                        <span>Сейчас редактируется админом {postLock.adminEmail}</span>
+                                        {postLock.isTyping && (
+                                            <span className="typing-badge">
+                                                typing<span className="typing-dots">...</span>
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
 
                                 <p className="item-text">{post.text}</p>
 
@@ -456,13 +660,17 @@ function PostList({ currentUser }) {
                                             <button
                                                 type="button"
                                                 className="btn-action-ghost"
-                                                onClick={() => setEditingPost(post)}
+                                                disabled={isPostLockedByOther}
+                                                onClick={() => startEditingPost(post)}
                                             >
-                                                Редактировать
+                                                {isPostLockedByOther
+                                                    ? `Редактирует ${postLock.adminEmail}`
+                                                    : 'Редактировать'}
                                             </button>
                                             <button
                                                 type="button"
                                                 className="btn-action-danger"
+                                                disabled={isPostLockedByOther}
                                                 onClick={() => handleDelete(post.id)}
                                             >
                                                 Удалить
@@ -484,9 +692,28 @@ function PostList({ currentUser }) {
                                                     const isEditingThis =
                                                         editingComment?.postId === post.id &&
                                                         editingComment?.commentId === commentId;
+                                                    const commentLock = currentUser
+                                                        ? editState?.comments?.[`${post.id}:${commentId}`]
+                                                        : null;
+                                                    const isCommentLockedByOther = Boolean(
+                                                        commentLock && currentUser?.id !== commentLock.adminId
+                                                    );
 
                                                     return (
                                                         <div key={commentId} className="comment-card">
+                                                            {commentLock && (
+                                                                <div className="realtime-edit-banner is-comment-banner">
+                                                                    <span>
+                                                                        Редактируется админом {commentLock.adminEmail}
+                                                                    </span>
+                                                                    {commentLock.isTyping && (
+                                                                        <span className="typing-badge">
+                                                                            typing<span className="typing-dots">...</span>
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            )}
+
                                                             {isEditingThis ? (
                                                                 <form
                                                                     className="comment-edit-form"
@@ -536,10 +763,7 @@ function PostList({ currentUser }) {
                                                                         type="text"
                                                                         value={editingComment.text}
                                                                         onChange={(e) =>
-                                                                            setEditingComment((prev) => ({
-                                                                                ...prev,
-                                                                                text: e.target.value,
-                                                                            }))
+                                                                            handleEditCommentTextChange(e.target.value)
                                                                         }
                                                                         placeholder="Текст комментария"
                                                                         required
@@ -551,7 +775,7 @@ function PostList({ currentUser }) {
                                                                         <button
                                                                             type="button"
                                                                             className="btn-mini"
-                                                                            onClick={() => setEditingComment(null)}
+                                                                            onClick={cancelEditComment}
                                                                         >
                                                                             Отмена
                                                                         </button>
@@ -590,13 +814,17 @@ function PostList({ currentUser }) {
                                                                             <button
                                                                                 type="button"
                                                                                 className="btn-mini"
+                                                                                disabled={isCommentLockedByOther}
                                                                                 onClick={() => startEditComment(post.id, comment)}
                                                                             >
-                                                                                Изменить
+                                                                                {isCommentLockedByOther
+                                                                                    ? `Редактирует ${commentLock.adminEmail}`
+                                                                                    : 'Изменить'}
                                                                             </button>
                                                                             <button
                                                                                 type="button"
                                                                                 className="btn-mini btn-mini-danger"
+                                                                                disabled={isCommentLockedByOther}
                                                                                 onClick={() =>
                                                                                     handleDeleteComment(post.id, commentId)
                                                                                 }
