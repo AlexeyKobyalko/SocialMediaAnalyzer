@@ -1,0 +1,10 @@
+node_modules
+client
+.git
+.idea
+.agents
+docs
+.env
+.DS_Store
+docker-compose.yml
+README.md
