@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, useLocation } from 'react-router-dom';
 import Layout from './components/layout/Layout';
 import PostDetailModal from './components/features/PostDetailModal';
 import DashboardPage from './pages/DashboardPage';
@@ -10,6 +10,7 @@ import NotFoundPage from './pages/NotFoundPage';
 import { useTheme } from './hooks/useTheme';
 import { useDebounce } from './hooks/useDebounce';
 import { useWorkspace } from './hooks/useWorkspace';
+import { trackPageView } from './utils/monitoring';
 import {
   getProfile,
   fetchActivityLogs,
@@ -33,6 +34,7 @@ const DEFAULT_FILTERS = {
 };
 
 function App() {
+  const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const [currentUser, setCurrentUser] = useState(null);
   const [socket, setSocket] = useState(null);
@@ -88,6 +90,10 @@ function App() {
   useEffect(() => {
     loadPosts(debouncedSearch);
   }, [debouncedSearch, loadPosts]);
+
+  useEffect(() => {
+    trackPageView(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     document.title = `SocialMediaAnalyzer (${posts.length})`;

@@ -21,6 +21,8 @@ services:
         generateValue: true
       - key: CORS_ORIGIN
         sync: false
+      - key: SENTRY_DSN
+        sync: false
 
   - type: web
     name: social-media-analyzer-web
@@ -36,4 +38,8 @@ services:
       - key: VITE_API_URL
         sync: false
       - key: VITE_SOCKET_URL
+        sync: false
+      - key: VITE_SENTRY_DSN
+        sync: false
+      - key: VITE_YM_ID
         sync: false

@@ -6,6 +6,9 @@ const authRoutes = require('./routes/authRoutes');
 const activityRoutes = require('./routes/activityRoutes');
 const workspaceRoutes = require('./routes/workspaceRoutes');
 const { sequelize } = require('./models');
+const { initMonitoring, captureException } = require('./services/monitoring');
+
+initMonitoring();
 
 function getAllowedOrigins() {
     const raw = process.env.CORS_ORIGIN;
@@ -14,7 +17,7 @@ function getAllowedOrigins() {
     }
     return raw
         .split(',')
-        .map((item) => item.trim())
+        .map((item) => item.trim().replace(/\/+$/, ''))
         .filter(Boolean);
 }
 
@@ -76,6 +79,7 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
+    captureException(err);
     if (process.env.NODE_ENV !== 'test') {
         console.error('Непредвиденная ошибка:', err.stack);
     }

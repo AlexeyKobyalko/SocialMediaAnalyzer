@@ -15,7 +15,7 @@
 - **Академические стандарты UI:** семантическая вёрстка HTML5 (`<header>`, `<nav>`, `<main>`, `<section>`, `<article>`, `<footer>`), микроразметка `Schema.org` (`SiteNavigationElement`, `SocialMediaPosting`, `Comment`, `InteractionCounter`, `WPFooter`), встроенный SVG-спрайт, модульный Mobile-First CSS на дизайн-токенах с переключением тёмной и светлой тем, доступность A11y (`skip-link`, `aria-*`, `role="dialog"`, закрытие модалок по `Escape`).
 - **Backend:** Node.js, Express 5, Socket.IO, JWT + bcrypt + RBAC (`authMiddleware`, `isAdmin`), Jest + Supertest.
 - **Базы данных:** PostgreSQL (Sequelize + миграции для пользователей и ролей) и MongoDB (Mongoose для постов, вложенных комментариев, журнала активности и пользовательских закладок/пресетов).
-- **Инфраструктура:** Docker + Docker Compose (Nginx Reverse-Proxy, healthchecks, volumes), GitHub Actions CI, Render.com Blueprint (`render.yaml`).
+- **Инфраструктура и наблюдаемость:** Docker + Docker Compose (Nginx Reverse-Proxy, healthchecks, volumes), GitHub Actions CI, Render.com Blueprint (`render.yaml`), мониторинг ошибок **GlitchTip** (`@sentry/node` + `@sentry/react`), веб-аналитика **Яндекс.Метрика** (с трекингом SPA-переходов).
 
 ## Модель прав доступа
 
@@ -72,8 +72,11 @@ npm run client:build
      - `DATABASE_URL` — строка подключения к Neon/Supabase;
      - `DB_SSL=true`;
      - `MONGO_URI` — строка подключения к MongoDB Atlas;
-     - `CORS_ORIGIN` — URL фронтенда (например, `https://social-media-analyzer-web.onrender.com`).
+     - `CORS_ORIGIN` — URL фронтенда (например, `https://social-media-analyzer-web.onrender.com`);
+     - `SENTRY_DSN` *(опционально)* — DSN проекта из GlitchTip (`https://app.glitchtip.com`).
    - Для Static Site `social-media-analyzer-web` задайте переменные окружения:
      - `VITE_API_URL` — URL бэкенда (например, `https://social-media-analyzer-api.onrender.com`);
-     - `VITE_SOCKET_URL` — тот же URL бэкенда.
+     - `VITE_SOCKET_URL` — тот же URL бэкенда;
+     - `VITE_SENTRY_DSN` *(опционально)* — DSN клиентского проекта из GlitchTip;
+     - `VITE_YM_ID` *(опционально)* — числовой ID счётчика Яндекс.Метрики.
 4. После сборки проверьте `https://<backend>.onrender.com/health` (`status: "ok"`) и откройте фронтенд.
