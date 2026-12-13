@@ -17,7 +17,9 @@ describe('monitoring utilities', () => {
     expect(initYandexMetrika('abc')).toBe(false);
 
     expect(initYandexMetrika('12345678')).toBe(true);
-    expect(document.querySelector('script[src="https://mc.yandex.ru/metrika/tag.js"]')).not.toBeNull();
+    expect(
+      document.querySelector('script[src="https://mc.yandex.ru/metrika/tag.js?id=12345678"]')
+    ).not.toBeNull();
 
     const ymSpy = vi.fn();
     window.ym = ymSpy;

@@ -38,14 +38,16 @@ export function initYandexMetrika(rawId = import.meta.env.VITE_YM_ID) {
     };
   window.ym.l = Date.now();
 
-  if (!document.querySelector('script[src="https://mc.yandex.ru/metrika/tag.js"]')) {
+  const scriptUrl = `https://mc.yandex.ru/metrika/tag.js?id=${numericId}`;
+  if (!document.querySelector(`script[src="${scriptUrl}"]`)) {
     const script = document.createElement('script');
     script.async = true;
-    script.src = 'https://mc.yandex.ru/metrika/tag.js';
+    script.src = scriptUrl;
     document.head.appendChild(script);
   }
 
   window.ym(numericId, 'init', {
+    webvisor: true,
     clickmap: true,
     trackLinks: true,
     accurateTrackBounce: true,
