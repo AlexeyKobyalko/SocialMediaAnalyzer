@@ -1,45 +1,79 @@
 # SocialMediaAnalyzer
 
-Веб-приложение для анализа публикаций в социальных сетях (React + Node.js/Express + Socket.IO + PostgreSQL + MongoDB), упакованное в Docker Compose.
+Полнофункциональное веб-приложение для мониторинга и анализа публикаций в социальных сетях (курсовой проект по дисциплине «Интернет-технологии и веб-программирование»).
 
-## Архитектура контейнеров
+## Функциональные модули
 
-- `frontend` (`nginx:alpine`, порт `80`) — многоэтапная сборка React/Vite и Nginx Reverse-Proxy для `/api/` и `/socket.io/`.
-- `backend` (`node:22-alpine`, порт `3000`) — REST API, WebSocket-сервер (Socket.IO), проверка состояния `/health`, автоматический запуск миграций PostgreSQL и стартовый посев постов в MongoDB при пустой коллекции.
-- `postgres` (`postgres:16-alpine`) — хранение пользователей и ролей (Sequelize) с постоянным томом `pg-data` и healthcheck (`pg_isready`).
-- `mongo` (`mongo:7`) — хранение постов, комментариев и журнала активности (Mongoose) с постоянным томом `mongo-data` и healthcheck (`mongosh`).
+1. **Контент и автоанализ тональности** — CRUD публикаций и вложенных комментариев в MongoDB (доступно администратору), встроенный RU/EN лексико-эвристический анализатор тональности (`POST /posts/analyze`) с расчётом `sentimentScore` (`-1 .. +1`), учётом отрицаний и усилителей.
+2. **Аналитика, ER и облако тегов** — KPI-сводка со средним Engagement Rate (`ER = (likes + comments) / views * 100%`), столбчатая диаграмма тональности по платформам, линейный график динамики охвата и интерактивное облако кликабельных тегов.
+3. **Персонализация (закладки и пресеты фильтров)** — отслеживаемые публикации и сохранённые наборы фильтров (`/bookmarks`, API `/workspace` в MongoDB для `user` и `admin`, автоматический fallback в `localStorage` для гостей).
+4. **Realtime и аудит (`Socket.IO`)** — мгновенная синхронизация ленты, блокировки редактирования постов и комментариев с индикатором `typing...`, мониторинг пользователей онлайн (для администраторов) и журнал событий (`/activity`).
 
-## Запуск в Docker
+## Технологический стек и стандарты фронтенда
+
+- **Frontend:** React 19, Vite 8, React Router, Axios, Socket.IO Client, Vitest + React Testing Library.
+- **Академические стандарты UI:** семантическая вёрстка HTML5 (`<header>`, `<nav>`, `<main>`, `<section>`, `<article>`, `<footer>`), микроразметка `Schema.org` (`SiteNavigationElement`, `SocialMediaPosting`, `Comment`, `InteractionCounter`, `WPFooter`), встроенный SVG-спрайт, модульный Mobile-First CSS на дизайн-токенах с переключением тёмной и светлой тем, доступность A11y (`skip-link`, `aria-*`, `role="dialog"`, закрытие модалок по `Escape`).
+- **Backend:** Node.js, Express 5, Socket.IO, JWT + bcrypt + RBAC (`authMiddleware`, `isAdmin`), Jest + Supertest.
+- **Базы данных:** PostgreSQL (Sequelize + миграции для пользователей и ролей) и MongoDB (Mongoose для постов, вложенных комментариев, журнала активности и пользовательских закладок/пресетов).
+- **Инфраструктура:** Docker + Docker Compose (Nginx Reverse-Proxy, healthchecks, volumes), GitHub Actions CI, Render.com Blueprint (`render.yaml`).
+
+## Модель прав доступа
+
+- **Гость:** просмотр аналитики, графиков, ленты постов, автоанализ текста (`POST /posts/analyze`), локальные закладки и пресеты в `localStorage`.
+- **Пользователь (`user`):** всё доступное гостю + синхронизация закладок и пресетов фильтров в MongoDB (`/workspace`), просмотр журнала активности и live-обновлений по WebSocket.
+- **Администратор (`admin`):** полный CRUD постов и комментариев, онлайн-мониторинг подключённых пользователей и совместное редактирование с блокировками.
+
+## Локальный запуск
+
+1. Создайте `.env` на основе `.env.example` и `client/.env` на основе `client/.env.example`.
+2. Установите зависимости и примените миграции PostgreSQL:
+   ```bash
+   npm install
+   npm install --prefix client
+   npx sequelize-cli db:migrate
+   ```
+3. Запустите сервер и клиент в двух терминалах:
+   ```bash
+   npm run dev
+   npm run client
+   ```
+
+## Запуск в Docker Compose
 
 ```bash
 docker compose up --build
 ```
 
-Или в фоновом режиме:
+- Frontend (Nginx Reverse-Proxy): `http://localhost`
+- Backend API напрямую: `http://localhost:3000/posts`
+- Healthcheck: `http://localhost/health`
+
+Остановка контейнеров: `docker compose down` (с очисткой томов БД: `docker compose down -v`).
+
+## Тестирование и покрытие
 
 ```bash
-docker compose up -d --build
+npm run test:all
+npm run test:coverage
+npm run client:coverage
+npm run lint --prefix client
+npm run client:build
 ```
 
-При первом запуске PostgreSQL таблицы создаются автоматически через `sequelize-cli db:migrate`, а в пустую MongoDB добавляются стартовые посты.
+## Деплой на Render.com + MongoDB Atlas + Neon PostgreSQL
 
-## Проверка работы
+В репозитории подготовлен Blueprint [`render.yaml`](./render.yaml) для бесплатного облачного развёртывания с HTTPS и поддержкой WebSocket.
 
-- Frontend (Nginx Reverse-Proxy): http://localhost
-- Backend API напрямую: http://localhost:3000/posts
-- Healthcheck backend: http://localhost:3000/health (или http://localhost/health)
-- Статус контейнеров: `docker compose ps`
-
-## Остановка
-
-```bash
-docker compose down
-```
-
-Для полной очистки томов баз данных:
-
-```bash
-docker compose down -v
-```
-
-> Примечание: при ограничениях доступа к Docker Hub можно настроить `registry-mirrors` в конфигурации Docker Engine (`daemon.json`).
+1. **PostgreSQL (Neon или Supabase):** создайте бесплатную базу PostgreSQL и скопируйте строку подключения `DATABASE_URL` (формат `postgres://...`).
+2. **MongoDB Atlas:** создайте бесплатный кластер M0, разрешите доступ по сети (`0.0.0.0/0` для Render), создайте пользователя БД и скопируйте `MONGO_URI`.
+3. **Render.com (Blueprint или 2 сервиса вручную):**
+   - Подключите GitHub-репозиторий (ветка `kursach`) в Render → **New → Blueprint** (выберите `render.yaml`).
+   - Для Web Service `social-media-analyzer-api` задайте переменные окружения:
+     - `DATABASE_URL` — строка подключения к Neon/Supabase;
+     - `DB_SSL=true`;
+     - `MONGO_URI` — строка подключения к MongoDB Atlas;
+     - `CORS_ORIGIN` — URL фронтенда (например, `https://social-media-analyzer-web.onrender.com`).
+   - Для Static Site `social-media-analyzer-web` задайте переменные окружения:
+     - `VITE_API_URL` — URL бэкенда (например, `https://social-media-analyzer-api.onrender.com`);
+     - `VITE_SOCKET_URL` — тот же URL бэкенда.
+4. После сборки проверьте `https://<backend>.onrender.com/health` (`status: "ok"`) и откройте фронтенд.
