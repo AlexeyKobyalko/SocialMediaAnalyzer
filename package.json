@@ -9,7 +9,10 @@
     "test": "jest",
     "test:coverage": "jest --coverage",
     "client": "npm run dev --prefix client",
-    "client:build": "npm run build --prefix client"
+    "client:build": "npm run build --prefix client",
+    "client:test": "npm test --prefix client",
+    "client:coverage": "npm run test:coverage --prefix client",
+    "test:all": "npm test && npm run client:test"
   },
   "jest": {
     "testEnvironment": "node",
