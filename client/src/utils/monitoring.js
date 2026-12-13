@@ -11,7 +11,8 @@ export function initErrorTracking(dsn = import.meta.env.VITE_SENTRY_DSN) {
   Sentry.init({
     dsn: String(dsn).trim(),
     environment: import.meta.env.MODE || 'production',
-    tracesSampleRate: 0.2,
+    tracesSampleRate: 0.01,
+    autoSessionTracking: false,
   });
 
   sentryInitialized = true;

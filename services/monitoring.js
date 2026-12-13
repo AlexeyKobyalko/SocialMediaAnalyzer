@@ -11,7 +11,8 @@ function initMonitoring() {
     Sentry.init({
         dsn: dsn.trim(),
         environment: process.env.NODE_ENV || 'production',
-        tracesSampleRate: 0.2
+        tracesSampleRate: 0.01,
+        autoSessionTracking: false
     });
 
     initialized = true;
