@@ -11,6 +11,7 @@ router.all('/', (req, res, next) => {
     next();
 });
 
+router.post('/analyze', postsController.analyzeText);
 router.get('/', postsController.getAllPosts);
 router.get('/:id', postsController.getPostById);
 

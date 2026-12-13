@@ -14,6 +14,10 @@ const commentSchema = new mongoose.Schema({
         enum: ['positive', 'neutral', 'negative'],
         default: 'neutral'
     },
+    sentimentScore: {
+        type: Number,
+        default: 0
+    },
     likes: {
         type: Number,
         default: 0
@@ -39,6 +43,10 @@ const postSchema = new mongoose.Schema({
         type: String,
         enum: ['positive', 'neutral', 'negative'],
         default: 'neutral'
+    },
+    sentimentScore: {
+        type: Number,
+        default: 0
     },
     likes: {
         type: Number,

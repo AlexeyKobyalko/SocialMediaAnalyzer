@@ -158,10 +158,22 @@ function emitPostChanged({ action, post = null, postId, log = null }) {
     }
 }
 
+function getSocketCorsOrigin() {
+    const raw = process.env.CORS_ORIGIN;
+    if (!raw || raw.trim() === '*') {
+        return '*';
+    }
+    return raw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
 function initSocket(server) {
     ioInstance = new Server(server, {
         cors: {
-            origin: '*'
+            origin: getSocketCorsOrigin(),
+            credentials: true
         }
     });
 

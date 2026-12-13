@@ -1,5 +1,6 @@
 const Post = require('../models/PostMongo');
 const ActivityLog = require('../models/ActivityLog');
+const { analyzeSentiment } = require('../services/sentimentAnalyzer');
 const {
     releasePostLocks,
     releaseCommentLock,
@@ -7,6 +8,20 @@ const {
 } = require('../socket/socketManager');
 
 const VALID_SENTIMENTS = ['positive', 'neutral', 'negative'];
+
+function resolveSentiment(text, requestedSentiment, fallback = 'neutral') {
+    const analysis = analyzeSentiment(text);
+    if (!requestedSentiment || String(requestedSentiment).trim().toLowerCase() === 'auto') {
+        return {
+            sentiment: analysis.sentiment,
+            sentimentScore: analysis.score
+        };
+    }
+    return {
+        sentiment: normalizeSentiment(requestedSentiment, fallback),
+        sentimentScore: analysis.score
+    };
+}
 
 function truncatePreview(text, maxLength = 80) {
     if (typeof text !== 'string') return '';
@@ -115,9 +130,20 @@ exports.getPostById = async (req, res, next) => {
     }
 };
 
+exports.analyzeText = (req, res) => {
+    const { text } = req.body || {};
+
+    if (!text || typeof text !== 'string' || text.trim() === '') {
+        return res.status(400).json({ error: "Поле 'text' обязательно для анализа тональности" });
+    }
+
+    const analysis = analyzeSentiment(text);
+    return res.status(200).json(analysis);
+};
+
 exports.createPost = async (req, res, next) => {
     try {
-        const { text, platform, sentiment = 'neutral', likes = 0, views = 0, tags = [] } = req.body;
+        const { text, platform, sentiment, likes = 0, views = 0, tags = [] } = req.body;
 
         if (!text || typeof text !== 'string' || text.trim() === '') {
             return res.status(400).json({ error: "Поле 'text' обязательно и должно быть строкой" });
@@ -126,10 +152,13 @@ exports.createPost = async (req, res, next) => {
             return res.status(400).json({ error: "Поле 'platform' обязательно и должно быть строкой" });
         }
 
+        const resolved = resolveSentiment(text, sentiment);
+
         const newPost = await Post.create({
             text: text.trim(),
             platform: platform.trim(),
-            sentiment: normalizeSentiment(sentiment),
+            sentiment: resolved.sentiment,
+            sentimentScore: resolved.sentimentScore,
             likes: Math.max(0, Number(likes) || 0),
             views: Math.max(0, Number(views) || 0),
             tags: normalizeTags(tags)
@@ -168,12 +197,15 @@ exports.updatePost = async (req, res, next) => {
             });
         }
 
+        const resolved = resolveSentiment(text, sentiment);
+
         const updatedPost = await Post.findByIdAndUpdate(
             req.params.id,
             {
                 text: text.trim(),
                 platform: platform.trim(),
-                sentiment: normalizeSentiment(sentiment),
+                sentiment: resolved.sentiment,
+                sentimentScore: resolved.sentimentScore,
                 likes: Math.max(0, Number(likes) || 0),
                 views: Math.max(0, Number(views) || 0),
                 tags: normalizeTags(tags)
@@ -214,9 +246,18 @@ exports.patchPost = async (req, res, next) => {
         const { text, platform, sentiment, likes, views, tags } = req.body;
         const updateData = {};
 
-        if (text !== undefined) updateData.text = String(text).trim();
+        if (text !== undefined) {
+            updateData.text = String(text).trim();
+            updateData.sentimentScore = analyzeSentiment(updateData.text).score;
+        }
         if (platform !== undefined) updateData.platform = String(platform).trim();
-        if (sentiment !== undefined) updateData.sentiment = normalizeSentiment(String(sentiment));
+        if (sentiment !== undefined) {
+            if (String(sentiment).trim().toLowerCase() === 'auto' && text !== undefined) {
+                updateData.sentiment = analyzeSentiment(updateData.text).sentiment;
+            } else {
+                updateData.sentiment = normalizeSentiment(String(sentiment));
+            }
+        }
         if (likes !== undefined) updateData.likes = Math.max(0, Number(likes) || 0);
         if (views !== undefined) updateData.views = Math.max(0, Number(views) || 0);
         if (tags !== undefined) updateData.tags = normalizeTags(tags);
@@ -297,10 +338,13 @@ exports.addComment = async (req, res, next) => {
             return res.status(400).json({ error: "Поле 'text' для комментария обязательно" });
         }
 
+        const resolved = resolveSentiment(text, sentiment);
+
         const newComment = {
             text: text.trim(),
             author: author && typeof author === 'string' && author.trim() ? author.trim() : 'Аноним',
-            sentiment: normalizeSentiment(sentiment),
+            sentiment: resolved.sentiment,
+            sentimentScore: resolved.sentimentScore,
             likes: Math.max(0, Number(likes) || 0)
         };
 
@@ -350,9 +394,12 @@ exports.updateComment = async (req, res, next) => {
             return res.status(400).json({ error: "Поле 'text' для комментария обязательно" });
         }
 
+        const resolved = resolveSentiment(text, sentiment);
+
         const updateFields = {
             'comments.$.text': text.trim(),
-            'comments.$.sentiment': normalizeSentiment(sentiment)
+            'comments.$.sentiment': resolved.sentiment,
+            'comments.$.sentimentScore': resolved.sentimentScore
         };
 
         if (author !== undefined) {
