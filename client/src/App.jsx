@@ -5,6 +5,7 @@ import PostDetailModal from './components/features/PostDetailModal';
 import DashboardPage from './pages/DashboardPage';
 import BookmarksPage from './pages/BookmarksPage';
 import ActivityPage from './pages/ActivityPage';
+import UsersPage from './pages/UsersPage';
 import AuthPage from './pages/AuthPage';
 import NotFoundPage from './pages/NotFoundPage';
 import { useTheme } from './hooks/useTheme';
@@ -18,6 +19,7 @@ import {
   createPost,
   updatePost,
   deletePost,
+  clearSimulatedPosts,
   addComment,
   updateComment,
   updateCommentLikes,
@@ -54,7 +56,12 @@ function App() {
   const [detailPostId, setDetailPostId] = useState(null);
 
   const debouncedSearch = useDebounce(searchInput, 450);
+  const debouncedSearchRef = useRef(debouncedSearch);
   const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    debouncedSearchRef.current = debouncedSearch;
+  }, [debouncedSearch]);
 
   const showNotice = useCallback((message, isError = false) => {
     if (toastTimerRef.current) {
@@ -112,13 +119,12 @@ function App() {
 
     const handleUnauthorized = () => {
       setCurrentUser(null);
-      setSocket(null);
-      setSocketConnected(false);
       setOnlineUsers([]);
       setPresenceLog([]);
       setActivityLogs([]);
       setEditState(EMPTY_EDIT_STATE);
-      showNotice('Сессия истекла, войдите в аккаунт заново', true);
+      setEditingPost(null);
+      showNotice('Сессия истекла или аккаунт недоступен, войдите заново', true);
     };
 
     window.addEventListener('sma:unauthorized', handleUnauthorized);
@@ -131,60 +137,36 @@ function App() {
     };
   }, [showNotice]);
 
+  const currentUserId = currentUser?.id ?? null;
+
   useEffect(() => {
-    if (!currentUser) {
-      setSocket(null);
-      setSocketConnected(false);
+    const token = currentUserId ? sessionStorage.getItem('token') : null;
+
+    if (!currentUserId) {
       setOnlineUsers([]);
       setPresenceLog([]);
       setActivityLogs([]);
       setEditState(EMPTY_EDIT_STATE);
-      return undefined;
+    } else if (token) {
+      fetchActivityLogs(50)
+        .then((res) => setActivityLogs(Array.isArray(res.data) ? res.data : []))
+        .catch(() => {});
     }
 
-    const token = sessionStorage.getItem('token');
-    if (!token) return undefined;
-
-    fetchActivityLogs(50)
-      .then((res) => setActivityLogs(Array.isArray(res.data) ? res.data : []))
-      .catch(() => {});
-
-    const clientSocket = createRealtimeSocket(token);
+    const clientSocket = createRealtimeSocket(token || null);
     setSocket(clientSocket);
 
     clientSocket.on('connect', () => setSocketConnected(true));
     clientSocket.on('disconnect', () => setSocketConnected(false));
-    clientSocket.on('edit:state', (nextState) => {
-      setEditState(nextState || EMPTY_EDIT_STATE);
-    });
-    clientSocket.on('presence:list', (users) => {
-      setOnlineUsers(Array.isArray(users) ? users : []);
-    });
-    clientSocket.on('presence:notification', (event) => {
-      if (!event?.user) return;
-      const item = {
-        ...event,
-        id: `${event.timestamp}-${event.user.id}-${event.type}`,
-      };
-      setPresenceLog((prev) => [item, ...prev].slice(0, 20));
-      const label = event.type === 'connect' ? 'Подключился' : 'Отключился';
-      showNotice(`${label}: ${event.user.email} (${event.user.role})`);
-    });
-    clientSocket.on('activity:new', (log) => {
-      if (!log) return;
-      const logId = log.id || log._id;
-      setActivityLogs((prev) => {
-        if (prev.some((existing) => (existing.id || existing._id) === logId)) {
-          return prev;
-        }
-        return [log, ...prev].slice(0, 50);
-      });
-      showNotice(log.summary);
-    });
+
     clientSocket.on('posts:changed', (payload) => {
       if (!payload) return;
       const { action, post, postId } = payload;
       if (action === 'create' && post) {
+        const activeQuery = debouncedSearchRef.current.trim().toLowerCase();
+        if (activeQuery && !String(post.text || '').toLowerCase().includes(activeQuery)) {
+          return;
+        }
         setPosts((prev) => {
           if (prev.some((item) => item.id === post.id)) {
             return prev.map((item) => (item.id === post.id ? post : item));
@@ -199,20 +181,75 @@ function App() {
         setDetailPostId((prev) => (prev === postId ? null : prev));
       }
     });
-    clientSocket.on('edit:rejected', (payload) => {
-      if (!payload) return;
-      if (payload.entityType === 'post') {
-        setEditingPost((prev) => (prev?.id === payload.postId ? null : prev));
-      }
-      showNotice(`Занято: сейчас редактирует ${payload.lockedBy}`, true);
+
+    clientSocket.on('posts:bulk-deleted', (payload) => {
+      if (!payload || !Array.isArray(payload.deletedIds)) return;
+      const deletedSet = new Set(payload.deletedIds.map((id) => String(id)));
+      if (deletedSet.size === 0) return;
+      setPosts((prev) => prev.filter((item) => !deletedSet.has(String(item.id))));
+      setEditingPost((prev) => (prev && deletedSet.has(String(prev.id)) ? null : prev));
+      setDetailPostId((prev) => (prev && deletedSet.has(String(prev)) ? null : prev));
     });
+
+    if (currentUserId) {
+      clientSocket.on('edit:state', (nextState) => {
+        setEditState(nextState || EMPTY_EDIT_STATE);
+      });
+      clientSocket.on('presence:list', (users) => {
+        setOnlineUsers(Array.isArray(users) ? users : []);
+      });
+      clientSocket.on('presence:notification', (event) => {
+        if (!event?.user) return;
+        const item = {
+          ...event,
+          id: `${event.timestamp}-${event.user.id}-${event.type}`,
+        };
+        setPresenceLog((prev) => [item, ...prev].slice(0, 20));
+        const label = event.type === 'connect' ? 'Подключился' : 'Отключился';
+        showNotice(`${label}: ${event.user.email} (${event.user.role})`);
+      });
+      clientSocket.on('activity:new', (log) => {
+        if (!log) return;
+        const logId = log.id || log._id;
+        setActivityLogs((prev) => {
+          if (prev.some((existing) => (existing.id || existing._id) === logId)) {
+            return prev;
+          }
+          return [log, ...prev].slice(0, 50);
+        });
+        showNotice(log.summary);
+      });
+      clientSocket.on('edit:rejected', (payload) => {
+        if (!payload) return;
+        if (payload.entityType === 'post') {
+          setEditingPost((prev) => (prev?.id === payload.postId ? null : prev));
+        }
+        showNotice(`Занято: сейчас редактирует ${payload.lockedBy}`, true);
+      });
+      clientSocket.on('user:updated', (payload) => {
+        if (!payload) return;
+        setCurrentUser((prev) => (prev ? { ...prev, ...payload } : prev));
+        if (payload.role !== 'admin') {
+          setEditingPost(null);
+          setOnlineUsers([]);
+          setPresenceLog([]);
+        }
+        showNotice('Данные вашего аккаунта обновлены администратором');
+      });
+      clientSocket.on('user:deleted', (payload) => {
+        sessionStorage.removeItem('token');
+        setCurrentUser(null);
+        setEditingPost(null);
+        showNotice(payload?.message || 'Ваш аккаунт был удалён администратором', true);
+      });
+    }
 
     clientSocket.connect();
 
     return () => {
       clientSocket.disconnect();
     };
-  }, [currentUser, showNotice]);
+  }, [currentUserId, showNotice]);
 
   const replacePostInState = (updatedPost) => {
     setPosts((prev) => prev.map((post) => (post.id === updatedPost.id ? updatedPost : post)));
@@ -282,6 +319,7 @@ function App() {
       sentiment: formData.sentiment === 'auto' ? 'neutral' : formData.sentiment,
       tags: formData.tags || [],
       comments: [],
+      source: 'manual',
       createdAt: new Date().toISOString(),
     };
     setPosts((prev) => [optimistic, ...prev]);
@@ -322,6 +360,21 @@ function App() {
     } catch (err) {
       setPosts(previous);
       showNotice(err.response?.data?.error || 'Не удалось удалить публикацию', true);
+    }
+  };
+
+  const handleClearSimulatedPosts = async () => {
+    try {
+      const res = await clearSimulatedPosts();
+      const deletedSet = new Set((res.data?.deletedIds || []).map((id) => String(id)));
+      if (deletedSet.size > 0) {
+        setPosts((prev) => prev.filter((item) => !deletedSet.has(String(item.id))));
+        setEditingPost((prev) => (prev && deletedSet.has(String(prev.id)) ? null : prev));
+        setDetailPostId((prev) => (prev && deletedSet.has(String(prev)) ? null : prev));
+      }
+      showNotice(res.data?.message || 'Симулированные публикации очищены');
+    } catch (err) {
+      showNotice(err.response?.data?.error || 'Не удалось очистить симулированные публикации', true);
     }
   };
 
@@ -414,6 +467,7 @@ function App() {
               onCancelEditPost={handleCancelEditPost}
               onPostTyping={handlePostTyping}
               onDeletePost={handleDeletePost}
+              onClearSimulated={handleClearSimulatedPosts}
               searchInput={searchInput}
               onSearchChange={setSearchInput}
               filters={filters}
@@ -426,6 +480,7 @@ function App() {
               onApplyPreset={handleApplyPreset}
               onDeletePreset={removePreset}
               onOpenDetail={(post) => setDetailPostId(post.id)}
+              onNotify={showNotice}
             />
           }
         />
@@ -444,6 +499,7 @@ function App() {
               onOpenDetail={(post) => setDetailPostId(post.id)}
               onStartEditPost={handleStartEditPost}
               onDeletePost={handleDeletePost}
+              onNotify={showNotice}
             />
           }
         />
@@ -456,6 +512,19 @@ function App() {
               activityLogs={activityLogs}
               onlineUsers={onlineUsers}
               presenceLog={presenceLog}
+            />
+          }
+        />
+        <Route
+          path="/users"
+          element={
+            <UsersPage
+              currentUser={currentUser}
+              onlineUsers={onlineUsers}
+              onNotify={showNotice}
+              onSelfUpdated={(updated) =>
+                setCurrentUser((prev) => (prev ? { ...prev, ...updated } : prev))
+              }
             />
           }
         />

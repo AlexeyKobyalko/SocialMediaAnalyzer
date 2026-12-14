@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import Layout from './Layout';
 
 describe('Layout, Navbar, and Footer', () => {
-  it('renders skip-link, navigation, theme toggle, mobile menu, and scroll-to-top footer', () => {
+  it('renders skip-link, admin users nav, theme toggle, mobile menu, and scroll-to-top footer', () => {
     const onToggleTheme = vi.fn();
     const onLogout = vi.fn();
     const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -31,6 +31,7 @@ describe('Layout, Navbar, and Footer', () => {
       '#main-content'
     );
     expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Пользователи/i })).toHaveAttribute('href', '/users');
 
     fireEvent.click(screen.getByRole('button', { name: /Включить светлую тему/i }));
     expect(onToggleTheme).toHaveBeenCalledTimes(1);
@@ -47,5 +48,27 @@ describe('Layout, Navbar, and Footer', () => {
     expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
 
     scrollSpy.mockRestore();
+  });
+
+  it('hides admin users nav for regular user and shows Live pill for guests', () => {
+    render(
+      <MemoryRouter>
+        <Layout
+          currentUser={null}
+          socketConnected
+          bookmarksCount={0}
+          activityCount={0}
+          theme="light"
+          onToggleTheme={vi.fn()}
+          onLogout={vi.fn()}
+          notice={null}
+        >
+          <p>Гость</p>
+        </Layout>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Пользователи/i })).not.toBeInTheDocument();
   });
 });

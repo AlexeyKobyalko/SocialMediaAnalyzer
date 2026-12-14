@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
+    "simulate": "node scripts/simulateStream.js",
     "test": "jest",
     "test:coverage": "jest --coverage",
     "client": "npm run dev --prefix client",
@@ -22,6 +23,8 @@
     "collectCoverageFrom": [
       "services/**/*.js",
       "controllers/workspaceController.js",
+      "controllers/usersController.js",
+      "controllers/integrationsController.js",
       "middlewares/**/*.js"
     ]
   },

@@ -12,12 +12,14 @@ router.all('/', (req, res, next) => {
 });
 
 router.post('/analyze', postsController.analyzeText);
+router.get('/export', postsController.exportPosts);
 router.get('/', postsController.getAllPosts);
 router.get('/:id', postsController.getPostById);
 
 router.post('/', authMiddleware, isAdmin, postsController.createPost);
 router.put('/:id', authMiddleware, isAdmin, postsController.updatePost);
 router.patch('/:id', authMiddleware, isAdmin, postsController.patchPost);
+router.delete('/simulated', authMiddleware, isAdmin, postsController.clearSimulatedPosts);
 router.delete('/:id', authMiddleware, isAdmin, postsController.deletePost);
 
 router.post('/:id/comments', authMiddleware, isAdmin, postsController.addComment);

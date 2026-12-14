@@ -41,6 +41,16 @@ function PostCard({
           <Badge variant="er" title="Engagement Rate = (Лайки + Комментарии) / Просмотры">
             ER {formatPercent(er)}
           </Badge>
+          {post.source === 'simulator' && (
+            <Badge variant="source" title="Сгенерировано скриптом симуляции">
+              Simulator
+            </Badge>
+          )}
+          {post.source === 'external' && (
+            <Badge variant="source" title="Получено через внешний вебхук">
+              API
+            </Badge>
+          )}
         </div>
 
         <button

@@ -8,23 +8,30 @@ const activityLogSchema = new mongoose.Schema({
             'post_create',
             'post_update',
             'post_delete',
+            'posts_simulated_clear',
             'comment_create',
             'comment_update',
             'comment_likes',
-            'comment_delete'
+            'comment_delete',
+            'user_update',
+            'user_delete'
         ]
     },
     entityType: {
         type: String,
         required: true,
-        enum: ['post', 'comment']
+        enum: ['post', 'comment', 'user']
     },
     postId: {
         type: String,
-        required: true
+        default: null
     },
     commentId: {
         type: String,
+        default: null
+    },
+    targetUserId: {
+        type: Number,
         default: null
     },
     actorId: {

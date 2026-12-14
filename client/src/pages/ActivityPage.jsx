@@ -48,12 +48,17 @@ function ActivityPage({ currentUser, socketConnected, activityLogs, onlineUsers,
                     <div className="activity-item-top">
                       <Badge
                         variant={
-                          String(log.action).includes('delete')
+                          String(log.action).includes('delete') ||
+                          String(log.action).includes('clear')
                             ? 'sentiment-negative'
                             : 'sentiment-positive'
                         }
                       >
-                        {log.entityType === 'post' ? 'Пост' : 'Комментарий'}
+                        {log.entityType === 'post'
+                          ? 'Пост'
+                          : log.entityType === 'user'
+                            ? 'Пользователь'
+                            : 'Комментарий'}
                       </Badge>
                       <span className="activity-summary">{log.summary}</span>
                       <span className="realtime-time">{formatTime(log.createdAt)}</span>

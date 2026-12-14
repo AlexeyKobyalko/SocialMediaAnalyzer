@@ -60,6 +60,17 @@ const postSchema = new mongoose.Schema({
         type: [String],
         default: []
     },
+    source: {
+        type: String,
+        enum: ['manual', 'external', 'simulator'],
+        default: 'manual'
+    },
+    externalId: {
+        type: String,
+        trim: true,
+        unique: true,
+        sparse: true
+    },
     comments: {
         type: [commentSchema],
         default: []

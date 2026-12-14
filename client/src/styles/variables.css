@@ -64,7 +64,7 @@
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.45);
   --transition-fast: 0.18s ease;
   --transition-base: 0.25s ease;
-  --container-max: 1140px;
+  --container-max: 1240px;
 }
 
 [data-theme='light'] {

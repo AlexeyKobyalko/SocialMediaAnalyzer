@@ -4,11 +4,13 @@ import { filterPosts, sortPosts } from '../utils/postFilters';
 import StatsOverview from '../components/features/StatsOverview';
 import AnalyticsCharts from '../components/features/AnalyticsCharts';
 import TagCloud from '../components/features/TagCloud';
+import ExportActions from '../components/features/ExportActions';
 import PostForm from '../components/features/PostForm';
 import PostFilters from '../components/features/PostFilters';
 import PostCard from '../components/features/PostCard';
 import EmptyState from '../components/ui/EmptyState';
 import Button from '../components/ui/Button';
+import Icon from '../components/ui/Icon';
 
 function DashboardPage({
   posts,
@@ -23,6 +25,7 @@ function DashboardPage({
   onCancelEditPost,
   onPostTyping,
   onDeletePost,
+  onClearSimulated,
   searchInput,
   onSearchChange,
   filters,
@@ -35,11 +38,16 @@ function DashboardPage({
   onApplyPreset,
   onDeletePreset,
   onOpenDetail,
+  onNotify,
 }) {
   const isAdmin = currentUser?.role === 'admin';
 
   const stats = useMemo(() => calculateStats(posts), [posts]);
   const tagCloud = useMemo(() => buildTagCloud(posts, 16), [posts]);
+  const simulatedCount = useMemo(
+    () => posts.filter((post) => post.source === 'simulator').length,
+    [posts]
+  );
 
   const visiblePosts = useMemo(() => {
     const filtered = filterPosts(posts, filters);
@@ -89,6 +97,26 @@ function DashboardPage({
       <section aria-labelledby="feed-heading">
         <div className="panel-header">
           <h2 id="feed-heading">Лента публикаций ({visiblePosts.length})</h2>
+          <div className="panel-header-actions">
+            {isAdmin && simulatedCount > 0 && onClearSimulated && (
+              <Button variant="danger" size="sm" onClick={onClearSimulated}>
+                <Icon name="trash" size="sm" />
+                Очистить симуляцию ({simulatedCount})
+              </Button>
+            )}
+            <ExportActions
+              params={{
+                search: searchInput.trim(),
+                platform: filters.platform,
+                sentiment: filters.sentiment,
+                tag: filters.tag,
+                sortBy: filters.sortBy,
+              }}
+              count={visiblePosts.length}
+              scope="posts"
+              onNotify={onNotify}
+            />
+          </div>
         </div>
 
         {loading && (

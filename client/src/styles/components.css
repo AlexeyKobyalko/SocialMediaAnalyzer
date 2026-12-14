@@ -129,6 +129,12 @@
   color: var(--status-online);
 }
 
+.badge-source {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+}
+
 .live-status-pill {
   display: inline-flex;
   align-items: center;

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { filterPosts, sortPosts } from '../utils/postFilters';
 import PostCard from '../components/features/PostCard';
+import ExportActions from '../components/features/ExportActions';
 import EmptyState from '../components/ui/EmptyState';
 import Icon from '../components/ui/Icon';
 
@@ -17,6 +18,7 @@ function BookmarksPage({
   onOpenDetail,
   onStartEditPost,
   onDeletePost,
+  onNotify,
 }) {
   const navigate = useNavigate();
 
@@ -79,6 +81,17 @@ function BookmarksPage({
       <section aria-labelledby="bookmarked-posts-heading">
         <div className="panel-header">
           <h2 id="bookmarked-posts-heading">Закладки ({bookmarkedPosts.length})</h2>
+          <div className="panel-header-actions">
+            <ExportActions
+              params={{
+                ids: bookmarkedPosts.map((post) => post.id).join(','),
+                sortBy: 'id',
+              }}
+              count={bookmarkedPosts.length}
+              scope="bookmarks"
+              onNotify={onNotify}
+            />
+          </div>
         </div>
 
         {bookmarkedPosts.length === 0 ? (

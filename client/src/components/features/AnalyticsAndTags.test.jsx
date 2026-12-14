@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import StatsOverview from './StatsOverview';
 import AnalyticsCharts from './AnalyticsCharts';
@@ -24,6 +24,10 @@ const POSTS = [
 ];
 
 describe('StatsOverview, AnalyticsCharts, and TagCloud', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it('renders all 4 KPI cards including average ER', () => {
     render(
       <StatsOverview
@@ -53,7 +57,7 @@ describe('StatsOverview, AnalyticsCharts, and TagCloud', () => {
     ).toBeInTheDocument();
   });
 
-  it('selects and resets tags in TagCloud', () => {
+  it('starts collapsed, expands on click, selects and resets tags in TagCloud', () => {
     const onSelectTag = vi.fn();
     render(
       <TagCloud
@@ -66,10 +70,17 @@ describe('StatsOverview, AnalyticsCharts, and TagCloud', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /#баг/i }));
-    expect(onSelectTag).toHaveBeenCalledWith('баг');
+    const toggle = screen.getByRole('button', { name: /Облако тегов/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /#баг/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Сбросить #релиз/i }));
     expect(onSelectTag).toHaveBeenCalledWith('');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: /#баг/i }));
+    expect(onSelectTag).toHaveBeenCalledWith('баг');
   });
 });

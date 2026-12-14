@@ -1,6 +1,8 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
+const { User } = require('../models');
 
+const ROOM_PUBLIC = 'public';
 const ROOM_AUTHENTICATED = 'authenticated';
 const ROOM_ADMINS = 'admins';
 
@@ -144,17 +146,87 @@ function releaseCommentLock(postId, commentId) {
     }
 }
 
+function emitActivityLog(log) {
+    if (!ioInstance || !log) return;
+    ioInstance.to(ROOM_AUTHENTICATED).emit('activity:new', log);
+}
+
 function emitPostChanged({ action, post = null, postId, log = null }) {
     if (!ioInstance) return;
 
-    ioInstance.to(ROOM_AUTHENTICATED).emit('posts:changed', {
+    ioInstance.to(ROOM_PUBLIC).emit('posts:changed', {
         action,
         post,
         postId: String(postId)
     });
 
     if (log) {
-        ioInstance.to(ROOM_AUTHENTICATED).emit('activity:new', log);
+        emitActivityLog(log);
+    }
+}
+
+function emitPostsBulkDeleted({ source = 'simulator', deletedIds = [], log = null }) {
+    if (!ioInstance) return;
+
+    ioInstance.to(ROOM_PUBLIC).emit('posts:bulk-deleted', {
+        source,
+        deletedIds: deletedIds.map((id) => String(id))
+    });
+
+    if (log) {
+        emitActivityLog(log);
+    }
+}
+
+function syncUserSession(updatedUser) {
+    if (!ioInstance || !updatedUser) return;
+    const userKey = String(updatedUser.id);
+    const entry = onlineUsers.get(userKey);
+    if (!entry) return;
+
+    entry.email = updatedUser.email;
+    entry.role = updatedUser.role;
+
+    for (const socketId of entry.sockets) {
+        const targetSocket = ioInstance.sockets.sockets.get(socketId);
+        if (!targetSocket) continue;
+
+        targetSocket.user = {
+            id: updatedUser.id,
+            email: updatedUser.email,
+            role: updatedUser.role
+        };
+
+        if (updatedUser.role === 'admin') {
+            targetSocket.join(ROOM_ADMINS);
+        } else {
+            targetSocket.leave(ROOM_ADMINS);
+            releaseLocksBySocket(socketId);
+        }
+
+        targetSocket.emit('user:updated', {
+            id: updatedUser.id,
+            email: updatedUser.email,
+            role: updatedUser.role
+        });
+    }
+
+    ioInstance.to(ROOM_ADMINS).emit('presence:list', getOnlineUsersList());
+}
+
+function revokeUserSessions(userId, message = 'Ваш аккаунт был удалён администратором') {
+    if (!ioInstance) return;
+    const userKey = String(userId);
+    const entry = onlineUsers.get(userKey);
+    if (!entry) return;
+
+    const socketIds = Array.from(entry.sockets);
+    for (const socketId of socketIds) {
+        const targetSocket = ioInstance.sockets.sockets.get(socketId);
+        if (!targetSocket) continue;
+        releaseLocksBySocket(socketId);
+        targetSocket.emit('user:deleted', { message });
+        targetSocket.disconnect(true);
     }
 }
 
@@ -177,7 +249,7 @@ function initSocket(server) {
         }
     });
 
-    ioInstance.use((socket, next) => {
+    ioInstance.use(async (socket, next) => {
         const authToken = socket.handshake.auth?.token;
         const headerToken = socket.handshake.headers?.authorization?.startsWith('Bearer ')
             ? socket.handshake.headers.authorization.split(' ')[1]
@@ -185,15 +257,24 @@ function initSocket(server) {
         const token = authToken || headerToken;
 
         if (!token) {
-            return next(new Error('Токен авторизации не предоставлен'));
+            socket.user = null;
+            return next();
         }
 
         try {
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const user = await User.findByPk(decoded.id, {
+                attributes: ['id', 'email', 'role']
+            });
+
+            if (!user) {
+                return next(new Error('Пользователь не найден или удалён'));
+            }
+
             socket.user = {
-                id: decoded.id,
-                email: decoded.email,
-                role: decoded.role
+                id: user.id,
+                email: user.email,
+                role: user.role
             };
             return next();
         } catch (error) {
@@ -202,11 +283,16 @@ function initSocket(server) {
     });
 
     ioInstance.on('connection', (socket) => {
+        socket.join(ROOM_PUBLIC);
+
+        if (!socket.user) {
+            return;
+        }
+
         const userKey = String(socket.user.id);
-        const isAdmin = socket.user.role === 'admin';
 
         socket.join(ROOM_AUTHENTICATED);
-        if (isAdmin) {
+        if (socket.user.role === 'admin') {
             socket.join(ROOM_ADMINS);
         }
 
@@ -222,6 +308,8 @@ function initSocket(server) {
             };
             onlineUsers.set(userKey, entry);
         }
+        entry.email = socket.user.email;
+        entry.role = socket.user.role;
         entry.sockets.add(socket.id);
 
         socket.emit('edit:state', getEditSnapshot());
@@ -240,22 +328,22 @@ function initSocket(server) {
         ioInstance.to(ROOM_ADMINS).emit('presence:list', getOnlineUsersList());
 
         socket.on('post:edit:start', ({ postId } = {}) => {
-            if (!isAdmin || !postId) return;
+            if (socket.user?.role !== 'admin' || !postId) return;
             startLock(activePostEdits, String(postId), { postId: String(postId) }, socket);
         });
 
         socket.on('post:edit:typing', ({ postId, isTyping } = {}) => {
-            if (!isAdmin || !postId) return;
+            if (socket.user?.role !== 'admin' || !postId) return;
             updateLockTyping(activePostEdits, String(postId), isTyping, socket);
         });
 
         socket.on('post:edit:stop', ({ postId } = {}) => {
-            if (!isAdmin || !postId) return;
+            if (socket.user?.role !== 'admin' || !postId) return;
             stopLock(activePostEdits, String(postId), socket);
         });
 
         socket.on('comment:edit:start', ({ postId, commentId } = {}) => {
-            if (!isAdmin || !postId || !commentId) return;
+            if (socket.user?.role !== 'admin' || !postId || !commentId) return;
             const key = `${postId}:${commentId}`;
             startLock(
                 activeCommentEdits,
@@ -266,12 +354,12 @@ function initSocket(server) {
         });
 
         socket.on('comment:edit:typing', ({ postId, commentId, isTyping } = {}) => {
-            if (!isAdmin || !postId || !commentId) return;
+            if (socket.user?.role !== 'admin' || !postId || !commentId) return;
             updateLockTyping(activeCommentEdits, `${postId}:${commentId}`, isTyping, socket);
         });
 
         socket.on('comment:edit:stop', ({ postId, commentId } = {}) => {
-            if (!isAdmin || !postId || !commentId) return;
+            if (socket.user?.role !== 'admin' || !postId || !commentId) return;
             stopLock(activeCommentEdits, `${postId}:${commentId}`, socket);
         });
 
@@ -305,5 +393,9 @@ module.exports = {
     initSocket,
     releasePostLocks,
     releaseCommentLock,
-    emitPostChanged
+    emitPostChanged,
+    emitPostsBulkDeleted,
+    emitActivityLog,
+    syncUserSession,
+    revokeUserSessions
 };

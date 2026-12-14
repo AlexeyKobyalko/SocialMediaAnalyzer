@@ -2,9 +2,18 @@ const Post = require('../models/PostMongo');
 const ActivityLog = require('../models/ActivityLog');
 const { analyzeSentiment } = require('../services/sentimentAnalyzer');
 const {
+    VALID_FORMATS,
+    buildExportQuery,
+    sortExportPosts,
+    formatPostsAsJson,
+    formatPostsAsCsv,
+    buildExportFilename
+} = require('../services/postExportService');
+const {
     releasePostLocks,
     releaseCommentLock,
-    emitPostChanged
+    emitPostChanged,
+    emitPostsBulkDeleted
 } = require('../socket/socketManager');
 
 const VALID_SENTIMENTS = ['positive', 'neutral', 'negative'];
@@ -93,6 +102,39 @@ exports.getAllPosts = async (req, res, next) => {
         res.status(200).json(posts);
     } catch (error) {
         next(error);
+    }
+};
+
+exports.exportPosts = async (req, res, next) => {
+    try {
+        const requestedFormat =
+            typeof req.query.format === 'string'
+                ? req.query.format.trim().toLowerCase()
+                : 'json';
+
+        if (!VALID_FORMATS.includes(requestedFormat)) {
+            return res.status(400).json({
+                error: "Поддерживаются только форматы экспорта 'json' и 'csv'"
+            });
+        }
+
+        const { isEmpty, filter, sortBy, normalizedFilters } = buildExportQuery(req.query);
+        const rawPosts = isEmpty ? [] : await Post.find(filter).sort({ createdAt: -1 });
+        const sortedPosts = sortExportPosts(rawPosts, sortBy);
+        const scope = req.query.ids !== undefined ? 'bookmarks' : 'posts';
+        const filename = buildExportFilename(requestedFormat, scope);
+
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+        if (requestedFormat === 'csv') {
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            return res.status(200).send(formatPostsAsCsv(sortedPosts));
+        }
+
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.status(200).send(formatPostsAsJson(sortedPosts, normalizedFilters));
+    } catch (error) {
+        return next(error);
     }
 };
 
@@ -293,6 +335,54 @@ exports.patchPost = async (req, res, next) => {
         res.status(200).json(updatedPost);
     } catch (error) {
         handleMongooseError(error, res, next);
+    }
+};
+
+exports.clearSimulatedPosts = async (req, res, next) => {
+    try {
+        const simulatedDocs = await Post.find({ source: 'simulator' }, { _id: 1 });
+        const deletedIds = simulatedDocs.map((doc) => String(doc._id || doc.id));
+
+        if (deletedIds.length === 0) {
+            return res.status(200).json({
+                message: 'Симулированных публикаций не найдено',
+                deletedCount: 0,
+                deletedIds: []
+            });
+        }
+
+        await Post.deleteMany({ source: 'simulator' });
+        for (const postId of deletedIds) {
+            releasePostLocks(postId, true);
+        }
+
+        const actorEmail = req.user?.email || 'admin';
+        const createdLog = await ActivityLog.create({
+            action: 'posts_simulated_clear',
+            entityType: 'post',
+            postId: null,
+            commentId: null,
+            targetUserId: null,
+            actorId: req.user?.id || 0,
+            actorEmail,
+            summary: `Админ ${actorEmail} очистил симулированные публикации (${deletedIds.length})`,
+            preview: `Удалено постов: ${deletedIds.length}`
+        });
+        const log = createdLog.toJSON();
+
+        emitPostsBulkDeleted({
+            source: 'simulator',
+            deletedIds,
+            log
+        });
+
+        return res.status(200).json({
+            message: `Удалено симулированных публикаций: ${deletedIds.length}`,
+            deletedCount: deletedIds.length,
+            deletedIds
+        });
+    } catch (error) {
+        return next(error);
     }
 };
 

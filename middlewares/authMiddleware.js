@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
+const { User } = require('../models');
 
-module.exports = (req, res, next) => {
+module.exports = async (req, res, next) => {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -11,9 +12,24 @@ module.exports = (req, res, next) => {
 
     try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = decoded;
-        next();
+        const user = await User.findByPk(decoded.id, {
+            attributes: ['id', 'email', 'role']
+        });
+
+        if (!user) {
+            return res.status(401).json({ error: 'Пользователь не найден или удалён' });
+        }
+
+        req.user = {
+            id: user.id,
+            email: user.email,
+            role: user.role
+        };
+        return next();
     } catch (error) {
-        return res.status(401).json({ error: 'Недействительный или просроченный токен' });
+        if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
+            return res.status(401).json({ error: 'Недействительный или просроченный токен' });
+        }
+        return next(error);
     }
 };

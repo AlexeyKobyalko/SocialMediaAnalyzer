@@ -3,6 +3,8 @@ const cors = require('cors');
 const mongoose = require('mongoose');
 const postsRoutes = require('./routes/postsRoutes');
 const authRoutes = require('./routes/authRoutes');
+const usersRoutes = require('./routes/usersRoutes');
+const integrationsRoutes = require('./routes/integrationsRoutes');
 const activityRoutes = require('./routes/activityRoutes');
 const workspaceRoutes = require('./routes/workspaceRoutes');
 const { sequelize } = require('./models');
@@ -34,7 +36,8 @@ app.use(
                 }
                 return callback(new Error('Origin not allowed by CORS'));
             },
-        credentials: true
+        credentials: true,
+        exposedHeaders: ['Content-Disposition']
     })
 );
 
@@ -70,7 +73,9 @@ app.get('/health', async (req, res) => {
 });
 
 app.use('/auth', authRoutes);
+app.use('/users', usersRoutes);
 app.use('/posts', postsRoutes);
+app.use('/integrations', integrationsRoutes);
 app.use('/activity', activityRoutes);
 app.use('/workspace', workspaceRoutes);
 

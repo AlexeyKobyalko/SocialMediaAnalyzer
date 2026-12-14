@@ -16,10 +16,13 @@ function Navbar({
 
   const closeMenu = () => setMobileMenuOpen(false);
 
+  const isAdmin = currentUser?.role === 'admin';
+
   const navItems = [
     { to: '/', label: 'Аналитика', icon: 'chart', end: true },
     { to: '/bookmarks', label: 'Отслеживаемые', icon: 'bookmark', count: bookmarksCount },
     { to: '/activity', label: 'Активность', icon: 'activity', count: currentUser ? activityCount : null },
+    ...(isAdmin ? [{ to: '/users', label: 'Пользователи', icon: 'users' }] : []),
   ];
 
   return (
@@ -55,15 +58,13 @@ function Navbar({
           </nav>
 
           <div className="navbar-actions">
-            {currentUser && (
-              <span
-                className={`live-status-pill ${socketConnected ? 'is-online' : 'is-offline'}`}
-                title={socketConnected ? 'WebSocket подключен' : 'Переподключение...'}
-              >
-                <span className="live-dot" aria-hidden="true" />
-                {socketConnected ? 'Live' : 'Offline'}
-              </span>
-            )}
+            <span
+              className={`live-status-pill ${socketConnected ? 'is-online' : 'is-offline'}`}
+              title={socketConnected ? 'WebSocket подключен' : 'Переподключение...'}
+            >
+              <span className="live-dot" aria-hidden="true" />
+              {socketConnected ? 'Live' : 'Offline'}
+            </span>
 
             <Button
               variant="ghost"
