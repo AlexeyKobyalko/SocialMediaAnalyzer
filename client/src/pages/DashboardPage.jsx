@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import { calculateStats, buildTagCloud } from '../utils/postAnalytics';
 import { filterPosts, sortPosts } from '../utils/postFilters';
+import { useLocalStorage } from '../hooks/useLocalStorage';
 import StatsOverview from '../components/features/StatsOverview';
 import AnalyticsCharts from '../components/features/AnalyticsCharts';
 import TagCloud from '../components/features/TagCloud';
@@ -9,6 +10,7 @@ import PostForm from '../components/features/PostForm';
 import PostFilters from '../components/features/PostFilters';
 import PostCard from '../components/features/PostCard';
 import EmptyState from '../components/ui/EmptyState';
+import Pagination from '../components/ui/Pagination';
 import Button from '../components/ui/Button';
 import Icon from '../components/ui/Icon';
 
@@ -41,6 +43,11 @@ function DashboardPage({
   onNotify,
 }) {
   const isAdmin = currentUser?.role === 'admin';
+  const feedSectionRef = useRef(null);
+  const [pageSize, setPageSize] = useLocalStorage('sma_page_size', 12, 0);
+
+  const filterKey = `${searchInput}|${filters.platform}|${filters.sentiment}|${filters.tag}|${filters.sortBy}`;
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
 
   const stats = useMemo(() => calculateStats(posts), [posts]);
   const tagCloud = useMemo(() => buildTagCloud(posts, 16), [posts]);
@@ -53,6 +60,27 @@ function DashboardPage({
     const filtered = filterPosts(posts, filters);
     return sortPosts(filtered, filters.sortBy);
   }, [posts, filters]);
+
+  const totalPages = Math.max(1, Math.ceil(visiblePosts.length / pageSize));
+  const currentPage = Math.min(
+    pageState.key === filterKey ? pageState.page : 1,
+    totalPages
+  );
+
+  const paginatedPosts = useMemo(() => {
+    const startIndex = (currentPage - 1) * pageSize;
+    return visiblePosts.slice(startIndex, startIndex + pageSize);
+  }, [visiblePosts, currentPage, pageSize]);
+
+  const handlePageChange = (nextPage) => {
+    setPageState({ key: filterKey, page: nextPage });
+    feedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handlePageSizeChange = (nextSize) => {
+    setPageSize(nextSize);
+    setPageState({ key: filterKey, page: 1 });
+  };
 
   const handleSelectTag = (nextTag) => {
     onFiltersChange({ ...filters, tag: nextTag });
@@ -94,7 +122,7 @@ function DashboardPage({
         onReset={onResetFilters}
       />
 
-      <section aria-labelledby="feed-heading">
+      <section ref={feedSectionRef} aria-labelledby="feed-heading">
         <div className="panel-header">
           <h2 id="feed-heading">Лента публикаций ({visiblePosts.length})</h2>
           <div className="panel-header-actions">
@@ -151,23 +179,34 @@ function DashboardPage({
         )}
 
         {!loading && !error && visiblePosts.length > 0 && (
-          <div className="posts-grid">
-            {visiblePosts.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                currentUser={currentUser}
-                isBookmarked={bookmarks.includes(post.id)}
-                activeTag={filters.tag}
-                postLock={currentUser ? editState?.posts?.[post.id] : null}
-                onToggleBookmark={onToggleBookmark}
-                onSelectTag={handleSelectTag}
-                onOpenDetail={onOpenDetail}
-                onEdit={onStartEditPost}
-                onDelete={onDeletePost}
-              />
-            ))}
-          </div>
+          <>
+            <div className="posts-grid">
+              {paginatedPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  currentUser={currentUser}
+                  isBookmarked={bookmarks.includes(post.id)}
+                  activeTag={filters.tag}
+                  postLock={currentUser ? editState?.posts?.[post.id] : null}
+                  onToggleBookmark={onToggleBookmark}
+                  onSelectTag={handleSelectTag}
+                  onOpenDetail={onOpenDetail}
+                  onEdit={onStartEditPost}
+                  onDelete={onDeletePost}
+                />
+              ))}
+            </div>
+
+            <Pagination
+              currentPage={currentPage}
+              totalItems={visiblePosts.length}
+              pageSize={pageSize}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
+              ariaLabel="Навигация по ленте публикаций"
+            />
+          </>
         )}
       </section>
     </div>

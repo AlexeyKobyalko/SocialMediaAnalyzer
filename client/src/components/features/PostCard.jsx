@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { calculateER } from '../../utils/postAnalytics';
 import { formatDate, formatPercent, formatScore, getSentimentLabel } from '../../utils/formatters';
 import Badge from '../ui/Badge';
@@ -161,4 +162,4 @@ function PostCard({
   );
 }
 
-export default PostCard;
+export default memo(PostCard);

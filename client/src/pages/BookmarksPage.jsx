@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { filterPosts, sortPosts } from '../utils/postFilters';
+import { useLocalStorage } from '../hooks/useLocalStorage';
 import PostCard from '../components/features/PostCard';
 import ExportActions from '../components/features/ExportActions';
 import EmptyState from '../components/ui/EmptyState';
+import Pagination from '../components/ui/Pagination';
 import Icon from '../components/ui/Icon';
 
 function BookmarksPage({
@@ -21,11 +23,32 @@ function BookmarksPage({
   onNotify,
 }) {
   const navigate = useNavigate();
+  const bookmarksSectionRef = useRef(null);
+  const [pageSize, setPageSize] = useLocalStorage('sma_page_size', 12, 0);
+  const [page, setPage] = useState(1);
 
   const bookmarkedPosts = useMemo(() => {
     const filtered = filterPosts(posts, {}, { onlyBookmarked: true, bookmarks });
     return sortPosts(filtered, 'id');
   }, [posts, bookmarks]);
+
+  const totalPages = Math.max(1, Math.ceil(bookmarkedPosts.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+
+  const paginatedBookmarks = useMemo(() => {
+    const startIndex = (currentPage - 1) * pageSize;
+    return bookmarkedPosts.slice(startIndex, startIndex + pageSize);
+  }, [bookmarkedPosts, currentPage, pageSize]);
+
+  const handlePageChange = (nextPage) => {
+    setPage(nextPage);
+    bookmarksSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handlePageSizeChange = (nextSize) => {
+    setPageSize(nextSize);
+    setPage(1);
+  };
 
   const handleApplyAndGo = (preset) => {
     onApplyPreset(preset);
@@ -78,7 +101,7 @@ function BookmarksPage({
         )}
       </section>
 
-      <section aria-labelledby="bookmarked-posts-heading">
+      <section ref={bookmarksSectionRef} aria-labelledby="bookmarked-posts-heading">
         <div className="panel-header">
           <h2 id="bookmarked-posts-heading">Закладки ({bookmarkedPosts.length})</h2>
           <div className="panel-header-actions">
@@ -105,24 +128,35 @@ function BookmarksPage({
             }
           />
         ) : (
-          <div className="posts-grid">
-            {bookmarkedPosts.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                currentUser={currentUser}
-                isBookmarked
-                postLock={currentUser ? editState?.posts?.[post.id] : null}
-                onToggleBookmark={onToggleBookmark}
-                onOpenDetail={onOpenDetail}
-                onEdit={(target) => {
-                  onStartEditPost(target);
-                  navigate('/');
-                }}
-                onDelete={onDeletePost}
-              />
-            ))}
-          </div>
+          <>
+            <div className="posts-grid">
+              {paginatedBookmarks.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  currentUser={currentUser}
+                  isBookmarked
+                  postLock={currentUser ? editState?.posts?.[post.id] : null}
+                  onToggleBookmark={onToggleBookmark}
+                  onOpenDetail={onOpenDetail}
+                  onEdit={(target) => {
+                    onStartEditPost(target);
+                    navigate('/');
+                  }}
+                  onDelete={onDeletePost}
+                />
+              ))}
+            </div>
+
+            <Pagination
+              currentPage={currentPage}
+              totalItems={bookmarkedPosts.length}
+              pageSize={pageSize}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
+              ariaLabel="Навигация по отслеживаемым публикациям"
+            />
+          </>
         )}
       </section>
     </div>
